@@ -118,6 +118,38 @@ def page_json(path: str) -> dict | None:
     return ((data.get("props") or {}).get("pageProps") or {}) if isinstance(data, dict) else None
 
 
+def league_id_of(path: str) -> str | None:
+    match = re.search(r"/leagues/(\d+)", path or "")
+    return match.group(1) if match else None
+
+
+def league_json(path: str) -> dict | None:
+    """A league's page from FotMob's JSON API instead of its HTML page.
+
+    The HTML route is what the pages are built from, but FotMob started answering
+    it with a challenge page to whole networks of addresses (GitHub's runners
+    among them), which took every extra league out at once. The JSON endpoint
+    behind the same page keeps working, so it is tried when the HTML gives
+    nothing usable. It returns the same fixtures/table shape the page provides.
+    """
+    league_id = league_id_of(path)
+    if not league_id:
+        return None
+    return fetch_json(f"{API}/leagues?id={league_id}&ccode3=USA")
+
+
+def page_or_league_json(path: str) -> dict | None:
+    page = page_json(path)
+    if page:
+        return page
+    api = league_json(path)
+    if api:
+        # The API answers with the same keys the page carries, so everything
+        # downstream (details, fixtures, table) reads it unchanged.
+        return api
+    return None
+
+
 def clean(value: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(value or "")).strip()
 
@@ -475,7 +507,7 @@ def slow_pass(configs: list[LeagueConfig], output: str, now: dt.datetime) -> dic
     ok = 0
     for config in configs:
         log(f"League {config.name} ({config.id})")
-        page = page_json(config.path)
+        page = page_or_league_json(config.path)
         if page is None:
             log("  page failed; keeping the old file")
             old = load_json(os.path.join(output, config.id + ".json"))
