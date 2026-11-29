@@ -434,6 +434,42 @@ def build_league(config: LeagueConfig, page: dict, now: dt.datetime) -> tuple[di
     return index_entry, league
 
 
+def entry_from_saved(config: LeagueConfig, saved: dict) -> dict:
+    """The index entry for a league whose page could not be read.
+
+    Rebuilt from the league file already on the branch, which carries the
+    season's teams and table. Without this a run where every page fails builds
+    an empty index and takes every extra league off the Sports page until
+    FotMob lets us in again — which is what happened when it started refusing
+    the CI runner.
+    """
+    name = clean(config.name)
+    country = clean(config.country)
+    shown = display_name(name, country)
+    league_id = str(saved.get("id") or config.id)
+    teams = [
+        {
+            "id": str(row.get("id") or ""),
+            "name": clean(row.get("name") or ""),
+            "badge": row.get("badge") or team_logo(row.get("id")),
+        }
+        for row in (saved.get("table") or [])
+        if row.get("id") is not None and row.get("name")
+    ]
+    return {
+        "id": league_id,
+        "name": shown,
+        "sport": "FOOTBALL",
+        "words": words_for(name, country, shown),
+        "regions": regions_for(config.ccode),
+        "short": short_name(shown),
+        "kind": "teams",
+        "minutes": 115,
+        "badge": league_logo(league_id),
+        "teams": sorted(teams, key=lambda item: item["name"].lower()),
+    }
+
+
 def slow_pass(configs: list[LeagueConfig], output: str, now: dt.datetime) -> dict:
     entries = []
     ok = 0
@@ -445,6 +481,9 @@ def slow_pass(configs: list[LeagueConfig], output: str, now: dt.datetime) -> dic
             old = load_json(os.path.join(output, config.id + ".json"))
             if old:
                 ok += 1
+                # Still listed, rebuilt from the file we kept: a league must not
+                # vanish from the index just because its page did not load.
+                entries.append(entry_from_saved(config, old))
             continue
         entry, league = build_league(config, page, now)
         if entry is None or league is None:
@@ -457,6 +496,11 @@ def slow_pass(configs: list[LeagueConfig], output: str, now: dt.datetime) -> dic
         "generatedAt": int(now.timestamp() * 1000),
         "leagues": entries,
     }
+    if not entries:
+        # Nothing at all could be rebuilt. Writing this would erase the index
+        # the app is using, so the previous one is left exactly as it is.
+        log("Nothing could be rebuilt; the saved index is left untouched")
+        return load_json(os.path.join(output, "index.json")) or index
     write_json(os.path.join(output, "index.json"), index)
     log(f"Built {len(entries)} extra leagues ({ok} pages read)")
     return index
@@ -467,6 +511,11 @@ def index_is_fresh(output: str, max_age: int) -> bool:
         return False
     index = load_json(os.path.join(output, "index.json"))
     if not index:
+        return False
+    # An index with no leagues in it is never fresh, however new its timestamp:
+    # the app reads it as "no extra leagues exist" and drops them all. Rebuilding
+    # is the only way back, so the age must not stop it.
+    if not (index.get("leagues") or []):
         return False
     generated = index.get("generatedAt") or 0
     try:
