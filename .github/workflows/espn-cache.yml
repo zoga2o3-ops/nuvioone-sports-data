@@ -65,6 +65,14 @@ jobs:
           if [ "$FORCE_LEAGUES" = "true" ]; then EXTRA="--force"; fi
           python3 scripts/fotmob_cache.py --output ../data/sportsdb --games-output ../data/sportsdb/games --max-age 21600 --details-days 7 $EXTRA
 
+      # The step above may not fail the run, because ESPN's scoreboards must still
+      # update when FotMob is unreachable. But an index that lists no leagues takes
+      # every extra league off the Sports page, and that went unnoticed for days
+      # because the job stayed green. This makes it visible.
+      - name: Check the extra leagues are still listed
+        run: |
+          python3 scripts/check_index.py ../data/sportsdb/index.json
+
       - name: Commit and push
         working-directory: ../data
         run: |
