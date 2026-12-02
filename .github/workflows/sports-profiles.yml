@@ -1,0 +1,51 @@
+name: Update team colours, rosters and rugby live
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sports-profiles
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Prepare the data worktree
+        run: |
+          set -e
+          git config --global user.name "nuvio-sports-data"
+          git config --global user.email "actions@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
+            git fetch --depth=1 origin data
+            git worktree add ../data FETCH_HEAD
+          else
+            git worktree add --detach ../data
+            cd ../data
+            git checkout --orphan data
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+
+      - name: Build colours, rosters and rugby live
+        run: python3 scripts/build_sports.py ../data
+
+      - name: Commit and push
+        working-directory: ../data
+        run: |
+          set -e
+          git add colors.json players rugby-live.json 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "No changes."
+            exit 0
+          fi
+          git commit -m "Update sports profiles $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git push origin HEAD:data
