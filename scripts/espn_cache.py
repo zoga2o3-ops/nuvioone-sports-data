@@ -37,6 +37,8 @@ TODAY_TTL = 8 * 60
 EDGE_TTL = 45 * 60
 FAR_TTL = 5 * 60 * 60
 LIVE_TTL = 90
+PAST_TTL = 12 * 60 * 60
+PAST_DAYS = 7
 
 _last_request = 0.0
 _started = time.time()
@@ -100,13 +102,20 @@ def safe(league_id: str) -> str:
 
 def days_to_keep(now: dt.datetime) -> list[tuple[str, str]]:
     # ESPN groups games by US Eastern days. A fixed offset is close enough; the job
-    # runs often enough that the DST hour sorts itself out. Phase 1 caches
-    # yesterday/today/tomorrow; the app asks ESPN directly for the week ahead.
+    # runs often enough that the DST hour sorts itself out. Yesterday, today and tomorrow
+    # are kept as before; the PAST_DAYS days before yesterday are kept too, so the app's
+    # Sports page can show last week's games without asking ESPN itself (it refuses some
+    # devices). PAST_DAYS must match SportsRepository.DAYS_BACK in the app.
     local = now + dt.timedelta(hours=-4)
     out = []
-    for offset in range(-1, 2):
+    for offset in range(-PAST_DAYS, 2):
         day = (local + dt.timedelta(days=offset)).strftime("%Y%m%d")
-        category = "today" if offset == 0 else "edge"
+        if offset <= -2:
+            category = "past"
+        elif offset == 0:
+            category = "today"
+        else:
+            category = "edge"
         out.append((day, category))
     return out
 
@@ -146,6 +155,9 @@ def is_due(info: dict | None, category: str, now_ms: int) -> bool:
         return age > TODAY_TTL * 1000
     if category == "edge":
         return age > EDGE_TTL * 1000
+    if category == "past":
+        # A finished day hardly changes: looked at again only every 12 hours (a late score or a postponed game).
+        return age > PAST_TTL * 1000
     return age > FAR_TTL * 1000
 
 
