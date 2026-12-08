@@ -3,6 +3,10 @@ name: Update sports data
 on:
   schedule:
     - cron: "*/5 * * * *"
+  # Fired by an outside scheduler every few minutes (see the README). GitHub's own
+  # schedule runs late or skips whole hours.
+  repository_dispatch:
+    types: [sports-refresh]
   workflow_dispatch:
     inputs:
       force_wrestling:
